@@ -853,6 +853,26 @@ body,
 .camera-badge.error {
   color: #ffb8b8;
 }
+.camera-retry {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -58%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 175, 0.52);
+  background: rgba(8, 22, 36, 0.82);
+  backdrop-filter: blur(8px);
+  color: #fff4da;
+  font-size: 12px;
+  cursor: pointer;
+}
+.camera-retry:hover {
+  background: rgba(18, 42, 64, 0.92);
+}
 .camera-toggle {
   display: inline-flex;
   align-items: center;

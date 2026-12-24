@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Camera, ChevronDown, ChevronUp } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Camera, ChevronDown, ChevronUp, RotateCw } from 'lucide-react'
 import { createHandTracker, idleHand } from './hand-gesture'
 
 const handLinks = [
@@ -10,30 +10,85 @@ const handLinks = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ]
 
-let handsScript
-function mediapipeUrl(file) {
-  return './mediapipe/hands/' + file
-}
-function loadHands() {
-  if (!handsScript) {
-    handsScript = new Promise((resolve, reject) => {
-      const script = document.createElement('script')
-      script.src = mediapipeUrl('hands.js')
-      script.onload = resolve
-      script.onerror = () => {
-        script.remove()
-        handsScript = undefined
-        reject(new Error('MediaPipe failed to load'))
-      }
-      document.head.append(script)
+const LOCAL_BASE = new URL('./mediapipe/hands/', location.href).href
+const CDN_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'
+const INIT_TIMEOUT_MS = 20000
+
+async function probeBase(baseUrl, timeoutMs = 3500) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(baseUrl + 'hands.binarypb', {
+      method: 'HEAD',
+      signal: controller.signal,
+      cache: 'no-store',
     })
+    if (!res.ok) throw new Error('probe-failed')
+    return baseUrl
+  } finally {
+    clearTimeout(timer)
   }
-  return handsScript
+}
+
+async function orderSources(isLocalHost) {
+  const local = { base: LOCAL_BASE, label: '加载轻量手势模型' }
+  const cdn = { base: CDN_BASE, label: '加速源加载模型' }
+  if (isLocalHost) return [local]
+  try {
+    const winner = await Promise.any([probeBase(LOCAL_BASE), probeBase(CDN_BASE)])
+    return winner === CDN_BASE ? [cdn, local] : [local, cdn]
+  } catch {
+    return [cdn, local]
+  }
+}
+
+const loadedScripts = new Map()
+function loadScript(src, timeoutMs = 15000) {
+  if (loadedScripts.has(src)) return loadedScripts.get(src)
+  const promise = new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = src
+    script.crossOrigin = 'anonymous'
+    const timer = setTimeout(() => {
+      script.remove()
+      loadedScripts.delete(src)
+      reject(new Error('script-timeout'))
+    }, timeoutMs)
+    script.onload = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    script.onerror = () => {
+      clearTimeout(timer)
+      script.remove()
+      loadedScripts.delete(src)
+      reject(new Error('script-error'))
+    }
+    document.head.append(script)
+  })
+  loadedScripts.set(src, promise)
+  return promise
+}
+
+function withTimeout(promise, ms, code = 'timeout') {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(code)), ms)
+    promise.then(
+      (val) => {
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
 }
 
 const GESTURE_LABELS = {
-  idle: '未检测到手掌',
-  hover: '食指 · 旋转视角',
+  idle: '将手掌置于镜头前',
+  hover: '食指 · 引导旋转',
   open: '张掌 · 星光绽放',
   fist: '握拳 · 凝聚树影',
   pinch: '捏合 · 绽放星焰',
@@ -44,13 +99,19 @@ export function HandController({ handRef, onStatus }) {
   const canvasRef = useRef(null)
   const cursorRef = useRef(null)
   const [expanded, setExpanded] = useState(true)
-  const [status, setStatus] = useState('loading')
-  const [gestureText, setGestureText] = useState('未检测到手掌')
+  const [status, setStatus] = useState('permission') // permission | loading | ready | error | local
+  const [hint, setHint] = useState('请求摄像头权限…')
+  const [attempt, setAttempt] = useState(0)
+
+  const retry = useCallback(() => {
+    setAttempt((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     let stream
     let engine
     let timer
+    let tickTimer
     let cancelled = false
     let sending = false
     let lastTime = -1
@@ -59,16 +120,16 @@ export function HandController({ handRef, onStatus }) {
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
 
-    const updateStatus = (val) => {
-      if (!cancelled) {
-        setStatus(val)
-        onStatus?.(val)
-      }
+    const update = (nextStatus, nextHint) => {
+      if (cancelled) return
+      setStatus(nextStatus)
+      if (nextHint !== undefined) setHint(nextHint)
+      onStatus?.(nextStatus)
     }
 
     function publish(val) {
       handRef.current = val
-      if (!cancelled) setGestureText(val.present ? GESTURE_LABELS[val.gesture] || '手势识别中' : '将手掌置于镜头前')
+      if (!cancelled) setHint(val.present ? GESTURE_LABELS[val.gesture] || '手势识别中' : '将手掌置于镜头前')
       if (cursorRef.current) {
         cursorRef.current.style.display = val.present && val.gesture !== 'fist' ? 'block' : 'none'
         cursorRef.current.style.left = val.x * 100 + '%'
@@ -90,12 +151,13 @@ export function HandController({ handRef, onStatus }) {
       }
     }
 
-    function handleError() {
+    function fail(message) {
       if (cancelled) return
       clearInterval(timer)
+      clearInterval(tickTimer)
       stopStream()
       publish(idleHand)
-      updateStatus('error')
+      update('error', message)
       closeEngine()
     }
 
@@ -128,76 +190,142 @@ export function HandController({ handRef, onStatus }) {
       }
     }
 
+    async function initFromBase(baseUrl, label) {
+      const startTs = performance.now()
+      clearInterval(tickTimer)
+      tickTimer = setInterval(() => {
+        if (cancelled) return
+        const sec = Math.max(1, Math.round((performance.now() - startTs) / 1000))
+        update('loading', `${label} (${sec}s)…`)
+      }, 1000)
+      update('loading', `${label}…`)
+
+      // Load hands.js from the selected base if not already available on window
+      if (!window.Hands) {
+        await loadScript(baseUrl + 'hands.js', 12000)
+      }
+      if (cancelled) return
+
+      const candidate = new window.Hands({ locateFile: (file) => baseUrl + file })
+      candidate.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 0, // Lightweight 2.0MB model: ~2.6x faster load & smoother tracking
+        minDetectionConfidence: 0.54,
+        minTrackingConfidence: 0.5,
+      })
+      candidate.onResults(onResults)
+
+      sending = true
+      try {
+        await withTimeout(candidate.initialize(), INIT_TIMEOUT_MS, 'init-timeout')
+      } catch (err) {
+        sending = false
+        try {
+          Promise.resolve(candidate.close()).catch(() => {})
+        } catch {}
+        throw err
+      } finally {
+        sending = false
+        clearInterval(tickTimer)
+      }
+      return candidate
+    }
+
     async function start() {
       if (location.protocol === 'file:') {
-        updateStatus('local')
+        update('local', '需通过网页地址访问以启用摄像头')
         return
       }
-      updateStatus('loading')
+      if (!navigator.mediaDevices?.getUserMedia) {
+        update('error', '当前浏览器不支持摄像头')
+        return
+      }
+
+      update('permission', '请求摄像头权限…')
+
+      // Start fetching the lightweight script in parallel with camera permission
+      const scriptPrefetch = window.Hands ? Promise.resolve() : loadScript(LOCAL_BASE + 'hands.js', 12000).catch(() => {})
+
       try {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error('No camera')
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false,
         })
-        if (cancelled) {
-          stopStream()
-          return
-        }
-        video.srcObject = stream
-        await Promise.all([loadHands(), video.play()])
+      } catch (err) {
         if (cancelled) return
-        engine = new window.Hands({ locateFile: (file) => mediapipeUrl(file) })
-        engine.setOptions({
-          maxNumHands: 1,
-          modelComplexity: 1,
-          minDetectionConfidence: 0.54,
-          minTrackingConfidence: 0.5,
-        })
-        engine.onResults(onResults)
+        const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
+        fail(denied ? '摄像头权限被拒绝' : '未检测到可用摄像头')
+        return
+      }
+
+      if (cancelled) {
+        stopStream()
+        return
+      }
+
+      video.srcObject = stream
+      update('loading', '启动摄像头画面…')
+      try {
+        await Promise.all([scriptPrefetch, withTimeout(video.play(), 8000, 'video-timeout')])
+      } catch {
+        if (cancelled) return
+        fail('摄像头画面启动失败')
+        return
+      }
+      if (cancelled) return
+
+      // Race lightweight 550B probes so whichever origin is faster in the user's network goes first!
+      const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname)
+      const sources = await orderSources(isLocalHost)
+      if (cancelled) return
+
+      let readyEngine = null
+      for (const src of sources) {
+        if (cancelled) return
+        try {
+          readyEngine = await initFromBase(src.base, src.label)
+          break
+        } catch {
+          if (cancelled) return
+        }
+      }
+
+      if (!readyEngine) {
+        fail('模型加载超时，请点击重试')
+        return
+      }
+      if (cancelled) {
+        Promise.resolve(readyEngine.close()).catch(() => {})
+        return
+      }
+
+      engine = readyEngine
+      update('ready', '将手掌置于镜头前')
+      timer = setInterval(async () => {
+        if (cancelled || sending || video.readyState < 2 || lastTime === video.currentTime) return
+        lastTime = video.currentTime
         sending = true
         try {
-          await engine.initialize()
+          await engine.send({ image: video })
+        } catch {
+          fail('手势识别中断，请重试')
         } finally {
           sending = false
-          if (cancelled) closeEngine()
+          if (cancelled || !video.srcObject) closeEngine()
         }
-        if (cancelled) return
-        updateStatus('ready')
-        timer = setInterval(async () => {
-          if (cancelled || sending || video.readyState < 2 || lastTime === video.currentTime) return
-          lastTime = video.currentTime
-          sending = true
-          try {
-            await engine.send({ image: video })
-          } catch {
-            handleError()
-          } finally {
-            sending = false
-            if (cancelled || !video.srcObject) closeEngine()
-          }
-        }, 72)
-      } catch {
-        handleError()
-      }
+      }, 72)
     }
 
     start()
     return () => {
       cancelled = true
       clearInterval(timer)
+      clearInterval(tickTimer)
       stopStream()
       closeEngine()
       handRef.current = idleHand
     }
-  }, [handRef, onStatus])
-
-  const statusText = {
-    loading: '引擎加载中…',
-    ready: gestureText,
-    error: '摄像头不可用或未授权',
-    local: '请通过本地服务打开以启用摄像头',
-  }[status]
+  }, [handRef, onStatus, attempt])
 
   return (
     <>
@@ -206,7 +334,12 @@ export function HandController({ handRef, onStatus }) {
         <div className="camera-feed" hidden={!expanded}>
           <video ref={videoRef} muted autoPlay playsInline />
           <canvas ref={canvasRef} />
-          <span className={'camera-badge ' + status}>{statusText}</span>
+          <span className={'camera-badge ' + status}>{hint}</span>
+          {status === 'error' && (
+            <button type="button" className="camera-retry" onClick={retry}>
+              <RotateCw size={12} /> 重试
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -215,7 +348,7 @@ export function HandController({ handRef, onStatus }) {
           aria-expanded={expanded}
         >
           <Camera size={14} />
-          <span>{expanded ? '收起画面' : status === 'ready' ? '展开手势画面' : statusText}</span>
+          <span>{expanded ? '收起画面' : status === 'ready' ? '展开手势画面' : hint}</span>
           {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
         </button>
       </aside>
