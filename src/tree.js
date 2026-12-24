@@ -23,11 +23,28 @@ function burstPoint(rng) {
   )
 }
 
+function heartPoint(rng) {
+  const t = rng() * TAU
+  const hx = 16 * Math.pow(Math.sin(t), 3)
+  const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+  // 76% on tight luminous outer shell + 24% warm glowing inner core
+  const onShell = rng() < 0.76
+  const rFactor = onShell ? 0.90 + rng() * 0.12 : 0.20 + Math.pow(rng(), 0.52) * 0.68
+  const scale = 0.36
+  const x = hx * scale * rFactor
+  const y = hy * scale * rFactor + 2.05
+  const radial = Math.min(1, rFactor)
+  const depthProfile = Math.sqrt(Math.max(0.12, 1 - radial * radial * 0.62))
+  const z = (rng() * 2 - 1) * (onShell ? 2.15 : 2.65) * depthProfile * (0.62 + 0.38 * Math.abs(Math.sin(t)))
+  return [x, y, z]
+}
+
 const particleVertex = `
   uniform float uTime;
   uniform float uBuild;
   uniform float uSpread;
   uniform float uFloating;
+  uniform float uHeart;
   uniform float uBurstWidth;
   uniform float uPixels;
   uniform float uBass;
@@ -40,6 +57,7 @@ const particleVertex = `
   uniform vec3 uRibbon;
 
   attribute vec3 aDrift;
+  attribute vec3 aHeartPos;
   attribute float aColorMix; // 0=primary, 1=secondary, 2=accent, 3=white/frost, 4=ribbon
   attribute float aBrightness;
   attribute float aSeed;
@@ -72,20 +90,42 @@ const particleVertex = `
     float breathe = 1.0 + uBass * 0.028 * (1.0 - hNorm * 0.5);
     basePos.xz *= breathe;
 
+    // Romantic double-peak lub-dub beating 3D heart target
+    float beatPhase = fract(uTime * 1.15);
+    float lub = exp(-pow((beatPhase - 0.14) * 14.0, 2.0));
+    float dub = exp(-pow((beatPhase - 0.30) * 18.0, 2.0)) * 0.65;
+    float heartbeat = lub + dub;
+    float heartScale = 1.0 + heartbeat * (0.11 + uBass * 0.045);
+    vec3 heartCenter = vec3(0.0, 2.15, 0.0);
+    vec3 heartTarget = (aHeartPos - heartCenter) * heartScale + heartCenter;
+    heartTarget.x += sin(uTime * 1.4 + s) * 0.035;
+    heartTarget.y += cos(uTime * 1.2 + s) * 0.035;
+
+    float heartT = smoothstep(0.0, 1.0, uHeart);
+    vec3 morphedPos = mix(basePos, heartTarget, heartT);
+    float swirlArc = sin(heartT * 3.1415926);
+    if (swirlArc > 0.002) {
+      float arcAngle = swirlArc * (1.9 + aSeed * 1.6);
+      float ch = cos(arcAngle);
+      float sh = sin(arcAngle);
+      morphedPos.xz = mat2(ch, -sh, sh, ch) * morphedPos.xz;
+    }
+
     // Nebula burst & floating mode
-    vec3 target = position + aDrift;
+    vec3 target = morphedPos + aDrift * (1.0 - heartT * 0.2);
     target.xz *= uBurstWidth;
     float expansion = mix(uFloating * 0.78, 1.0, uSpread);
-    vec3 p = mix(basePos, target, expansion);
+    vec3 p = mix(morphedPos, target, expansion);
     p += expansion * vec3(
       sin(uTime * 0.58 + s) * 0.65,
       cos(uTime * 0.45 + s) * 0.58,
       sin(uTime * 0.52 + s) * 0.66
     );
 
-    // Subtle organic sway when built
-    p.x += sin(uTime * 0.8 + hNorm * 4.5 + s * 0.3) * 0.045 * hNorm * (1.0 - expansion);
-    p.z += cos(uTime * 0.7 + hNorm * 4.1 + s * 0.3) * 0.045 * hNorm * (1.0 - expansion);
+    // Subtle organic sway when built as a tree
+    float treeOnly = (1.0 - expansion) * (1.0 - heartT);
+    p.x += sin(uTime * 0.8 + hNorm * 4.5 + s * 0.3) * 0.045 * hNorm * treeOnly;
+    p.z += cos(uTime * 0.7 + hNorm * 4.1 + s * 0.3) * 0.045 * hNorm * treeOnly;
 
     // Resolve dynamic palette color directly in shader so color changes are instantaneous & smooth!
     vec3 col;
@@ -94,6 +134,14 @@ const particleVertex = `
     else if (aColorMix < 2.5) col = uAccent;
     else if (aColorMix < 3.5) col = mix(vec3(0.95, 0.98, 1.0), uSecondary, 0.25);
     else col = uRibbon;
+
+    // Blend softly into rich velvet ruby-rose / champagne tones when morphed into a beating heart
+    vec3 heartCol = mix(
+      vec3(0.98, 0.16, 0.44),
+      mix(vec3(1.0, 0.44, 0.66), vec3(1.0, 0.72, 0.56), aSeed * 0.7),
+      clamp(aColorMix * 0.24 + 0.12, 0.0, 1.0)
+    );
+    col = mix(col, heartCol, heartT * 0.94);
 
     vBurst = smoothstep(0.05, 0.78, uSpread);
     float wave = 0.5 + 0.5 * sin(uTime * (1.4 + aSeed * 3.2) + s * 4.0);
@@ -104,13 +152,14 @@ const particleVertex = `
       uGarland
     );
 
-    float audioBoost = 1.0 + uBass * 0.24 + uMid * 0.22 + uTreble * 0.16 * aKind;
-    vColor = col * aBrightness * sparkle * audioBoost * (1.0 + 1.15 * vBurst);
+    float audioBoost = 1.0 + uBass * 0.24 + uMid * 0.22 + uTreble * 0.16 * aKind + heartbeat * heartT * 0.42;
+    float heartDim = mix(1.0, 0.86, heartT);
+    vColor = col * aBrightness * sparkle * audioBoost * (1.0 + 1.15 * vBurst) * heartDim;
     vKind = aKind;
     vAlpha = smoothstep(0.0, 0.18, buildWindow);
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float sparkSize = aSize + vBurst * (3.2 + 4.8 * aSeed * aSeed) + chase * uGarland * 3.2;
+    float sparkSize = aSize * mix(1.0, 0.96, heartT) + vBurst * (3.2 + 4.8 * aSeed * aSeed) + chase * uGarland * 3.2 * (1.0 - heartT) + heartbeat * heartT * 2.1;
     gl_PointSize = clamp(sparkSize * uPixels * 34.0 / max(1.0, -mv.z) * (1.0 + uBass * 0.08), 0.8, 92.0);
     gl_Position = projectionMatrix * mv;
   }
@@ -142,6 +191,7 @@ function createParticleCloud(rows, sharedUniforms, isGarland = false) {
   const count = rows.length
   const positions = new Float32Array(count * 3)
   const drifts = new Float32Array(count * 3)
+  const hearts = new Float32Array(count * 3)
   const colorMix = new Float32Array(count)
   const brightness = new Float32Array(count)
   const seeds = new Float32Array(count)
@@ -158,6 +208,9 @@ function createParticleCloud(rows, sharedUniforms, isGarland = false) {
     drifts[i3] = r.drift[0]
     drifts[i3 + 1] = r.drift[1]
     drifts[i3 + 2] = r.drift[2]
+    hearts[i3] = r.heart[0]
+    hearts[i3 + 1] = r.heart[1]
+    hearts[i3 + 2] = r.heart[2]
     colorMix[i] = r.colorMix
     brightness[i] = r.brightness
     seeds[i] = r.seed
@@ -168,6 +221,7 @@ function createParticleCloud(rows, sharedUniforms, isGarland = false) {
 
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geo.setAttribute('aDrift', new THREE.BufferAttribute(drifts, 3))
+  geo.setAttribute('aHeartPos', new THREE.BufferAttribute(hearts, 3))
   geo.setAttribute('aColorMix', new THREE.BufferAttribute(colorMix, 1))
   geo.setAttribute('aBrightness', new THREE.BufferAttribute(brightness, 1))
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1))
@@ -196,6 +250,7 @@ function createParticleCloud(rows, sharedUniforms, isGarland = false) {
 function buildTreeParticleRows(count) {
   const rng = createRng(70931)
   const burstRng = createRng(48219)
+  const heartRng = createRng(5201314)
   const rows = []
   const tiers = 19
 
@@ -263,6 +318,7 @@ function buildTreeParticleRows(count) {
     rows.push({
       position: [x, y, z],
       drift: [target.x - x, target.y - y, target.z - z],
+      heart: heartPoint(heartRng),
       colorMix,
       brightness,
       seed: rng(),
@@ -345,6 +401,7 @@ function createTwinRibbons(sharedUniforms, lite) {
 
   // Glowing traveling pearls along both counter-rotating spirals
   const burstRng = createRng(99317)
+  const heartRng = createRng(1314520)
   const bulbRows = []
   const bulbCount = lite ? 220 : 380
   for (let i = 0; i < bulbCount; i++) {
@@ -357,6 +414,7 @@ function createTwinRibbons(sharedUniforms, lite) {
     bulbRows.push({
       position: [pos.x, pos.y, pos.z],
       drift: [target.x - pos.x, target.y - pos.y, target.z - pos.z],
+      heart: heartPoint(heartRng),
       colorMix: glint ? 3 : accent ? 2 : isA ? 4 : 0,
       brightness: glint ? 1.85 : 1.25 + rng() * 0.3,
       seed: rng(),
@@ -368,7 +426,7 @@ function createTwinRibbons(sharedUniforms, lite) {
   const bulbs = createParticleCloud(bulbRows, sharedUniforms, true)
   group.add(bulbs)
 
-  return { group, matA, matB, tubeA, tubeB }
+  return { group, matA, matB, tubeA, tubeB, bulbs }
 }
 
 function createCrystalSnowflakeGeometry() {
@@ -798,6 +856,7 @@ export function createTree(lite, initialSettings) {
     uBuild: { value: 0 },
     uSpread: { value: 0 },
     uFloating: { value: 0 },
+    uHeart: { value: 0 },
     uBurstWidth: { value: 1 },
     uPixels: { value: 1 },
     uBass: { value: 0 },
@@ -814,9 +873,13 @@ export function createTree(lite, initialSettings) {
   const decor = createDecorations(lite)
   const topper = createStarTopper()
   const fireflies = createFireflies(sharedUniforms, lite)
+  const heartGlow = new THREE.PointLight('#ff4d88', 0, 22, 1.8)
+  heartGlow.position.set(0, 2.15, 2.6)
 
+  // Keep bulbs in root so they morph into the heart cleanly even when ornaments dissolve!
+  ribbons.group.remove(ribbons.bulbs)
   body.add(innerCore.group, ribbons.group, decor.group, topper.group)
-  root.add(fireflies)
+  root.add(ribbons.bulbs, fireflies, heartGlow)
 
   let particleCount = initialSettings.particles
   let cloud = createParticleCloud(buildTreeParticleRows(lite ? Math.min(particleCount, 3800) : particleCount), sharedUniforms, false)
@@ -850,7 +913,7 @@ export function createTree(lite, initialSettings) {
   }
   applySettings(initialSettings)
 
-  function update({ time, dt, build, spread, floating, burstWidth, audio, pixels, camera }) {
+  function update({ time, dt, build, spread, floating, heart = 0, burstWidth, audio, pixels, camera }) {
     const colorLerp = Math.min(1, dt * 4.5)
     sharedUniforms.uPrimary.value.lerp(targetColors.primary, colorLerp)
     sharedUniforms.uSecondary.value.lerp(targetColors.secondary, colorLerp)
@@ -861,39 +924,47 @@ export function createTree(lite, initialSettings) {
     sharedUniforms.uBuild.value = build
     sharedUniforms.uSpread.value = spread
     sharedUniforms.uFloating.value = floating
+    sharedUniforms.uHeart.value = heart
     sharedUniforms.uBurstWidth.value = burstWidth
     sharedUniforms.uPixels.value = pixels
     sharedUniforms.uBass.value = audio.bass
     sharedUniforms.uMid.value = audio.mid
     sharedUniforms.uTreble.value = audio.treble
 
-    // Inner core softly follows primary color and dissolves cleanly when bursting
+    const nonHeart = Math.max(0, 1 - THREE.MathUtils.smoothstep(heart, 0.05, 0.55))
+
+    // Inner core softly follows primary color and dissolves cleanly when bursting or morphing to heart
     innerCore.material.color.copy(sharedUniforms.uPrimary.value).multiplyScalar(0.11)
     innerCore.material.emissive.copy(sharedUniforms.uPrimary.value).multiplyScalar(0.12)
-    const coreVis = (1 - THREE.MathUtils.smoothstep(spread, 0.04, 0.58)) * THREE.MathUtils.smoothstep(build, 0.2, 0.92) * (1 - floating)
+    const coreVis = (1 - THREE.MathUtils.smoothstep(spread, 0.04, 0.58)) * THREE.MathUtils.smoothstep(build, 0.2, 0.92) * (1 - floating) * nonHeart
     innerCore.material.opacity = 0.20 * coreVis
     innerCore.group.visible = coreVis > 0.01
 
-    // Ribbons recolor smoothly and dissolve during nebula burst
+    // Ribbons recolor smoothly and dissolve during nebula burst or heart morph
     ribbons.matA.color.copy(sharedUniforms.uRibbon.value)
     ribbons.matA.emissive.copy(sharedUniforms.uRibbon.value)
     ribbons.matA.emissiveIntensity = 0.72 + audio.mid * 0.7
     ribbons.matB.color.copy(sharedUniforms.uPrimary.value)
     ribbons.matB.emissive.copy(sharedUniforms.uPrimary.value)
     ribbons.matB.emissiveIntensity = 0.56 + audio.bass * 0.65
-    const ribVis = (1 - THREE.MathUtils.smoothstep(spread, 0.08, 0.65)) * THREE.MathUtils.smoothstep(build, 0.15, 0.95) * (1 - floating)
+    const ribVis = (1 - THREE.MathUtils.smoothstep(spread, 0.08, 0.65)) * THREE.MathUtils.smoothstep(build, 0.15, 0.95) * (1 - floating) * nonHeart
     ribbons.matA.opacity = 0.68 * ribVis
     ribbons.matB.opacity = 0.52 * ribVis
     ribbons.tubeA.visible = ribVis > 0.02
     ribbons.tubeB.visible = ribVis > 0.02
 
-    // Floating mode gently shrinks ornaments so pure particle nebula shines
-    const bodyScale = Math.max(0.001, 1 - floating * 0.98)
-    body.visible = floating < 0.97
+    // Floating / Heart mode gracefully shrinks ornaments so pure particle nebula/heart shines
+    const bodyScale = Math.max(0.001, (1 - floating * 0.98) * (1 - THREE.MathUtils.smoothstep(heart, 0.04, 0.68)))
+    body.visible = bodyScale > 0.015
     body.scale.setScalar(bodyScale)
 
+    // Warm rose glow pulsing with heartbeat
+    const bp = (time * 1.15) % 1
+    const beatPulse = Math.exp(-Math.pow((bp - 0.14) * 14, 2)) + Math.exp(-Math.pow((bp - 0.30) * 18, 2)) * 0.65
+    heartGlow.intensity = heart * (9 + beatPulse * 14 + audio.bass * 6)
+
     // Star topper gleams with build-in & music beat
-    const starAppear = THREE.MathUtils.smoothstep(build, 0.68, 1.0)
+    const starAppear = THREE.MathUtils.smoothstep(build, 0.68, 1.0) * nonHeart
     topper.group.scale.setScalar(Math.max(0.001, starAppear * (1 + audio.bass * 0.22)))
     topper.starMesh.rotation.y = Math.sin(time * 0.52) * 0.65
     topper.starMesh.rotation.z = Math.sin(time * 0.64) * 0.08

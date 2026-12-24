@@ -1,4 +1,13 @@
-export const idleHand = { x: 0.5, y: 0.5, present: false, gesture: 'idle' }
+export const idleHand = {
+  x: 0.5,
+  y: 0.5,
+  palmY: 0.5,
+  vx: 0,
+  direction: 'center',
+  present: false,
+  gesture: 'idle',
+  pullEvent: null,
+}
 
 const fingers = [
   [5, 6, 8],
@@ -13,6 +22,11 @@ const pinchEnter = 0.36
 const pinchExit = 0.58
 const minPalm = 0.045
 
+// Vertical pull thresholds (fraction of video height)
+const PULL_DISTANCE = 0.145
+const PULL_COOLDOWN_MS = 1100
+const WINDOW_MS = 1400
+
 export function createHandTracker() {
   let current = idleHand
   let lastSeen = -Infinity
@@ -23,6 +37,9 @@ export function createHandTracker() {
   let missingFrames = 0
   let gap = null
   let palmSize = null
+  let smoothPalmY = null
+  let history = []
+  let lastPullAt = -Infinity
 
   return (marks, aspect, now, worldMarks) => {
     if (!marks) {
@@ -32,8 +49,11 @@ export function createHandTracker() {
       separatedSince = null
       gap = null
       palmSize = null
+      smoothPalmY = null
+      history = []
       missingFrames++
       if (missingFrames >= 4 && now - lastSeen > trackingGraceMs) current = idleHand
+      else current = { ...current, vx: 0, pullEvent: null }
       return current
     }
     lastSeen = now
@@ -97,14 +117,55 @@ export function createHandTracker() {
       }
     }
 
-    const x = Math.min(1, Math.max(0, 1 - marks[8].x))
-    const y = Math.min(1, Math.max(0, marks[8].y))
-    const smoothing = current.present && current.gesture !== 'fist' ? 0.36 : 1
+    // Use palm center X for super steady left/right turning & index tip fallback
+    const rawX = Math.min(1, Math.max(0, 1 - (marks[0].x * 0.35 + marks[9].x * 0.35 + marks[8].x * 0.3)))
+    const rawY = Math.min(1, Math.max(0, marks[8].y))
+    const rawPalmY = Math.min(1, Math.max(0, (marks[0].y + marks[9].y) * 0.5))
+
+    const smoothing = current.present && current.gesture !== 'fist' ? 0.38 : 1
+    const nextX = current.x + (rawX - current.x) * smoothing
+    const nextY = current.y + (rawY - current.y) * smoothing
+    smoothPalmY = smoothPalmY === null ? rawPalmY : smoothPalmY + (rawPalmY - smoothPalmY) * 0.42
+
+    const vx = current.present ? Math.max(-0.25, Math.min(0.25, nextX - current.x)) : 0
+    let direction = 'center'
+    if (nextX < 0.35 || vx < -0.022) direction = 'left'
+    else if (nextX > 0.65 || vx > 0.022) direction = 'right'
+
+    // Track recent vertical history for effortless pull-down / lift-up detection
+    history.push({ t: now, y: smoothPalmY })
+    history = history.filter((item) => now - item.t <= WINDOW_MS)
+
+    let pullEvent = null
+    if (nearEnough && gesture !== 'fist' && now - lastPullAt > PULL_COOLDOWN_MS && history.length >= 4) {
+      let minY = smoothPalmY
+      let maxY = smoothPalmY
+      for (const item of history) {
+        if (item.y < minY) minY = item.y
+        if (item.y > maxY) maxY = item.y
+      }
+      const downDelta = smoothPalmY - minY
+      const upDelta = maxY - smoothPalmY
+      if (downDelta >= PULL_DISTANCE && smoothPalmY > 0.48) {
+        pullEvent = 'down'
+        lastPullAt = now
+        history = [{ t: now, y: smoothPalmY }]
+      } else if (upDelta >= PULL_DISTANCE && smoothPalmY < 0.52) {
+        pullEvent = 'up'
+        lastPullAt = now
+        history = [{ t: now, y: smoothPalmY }]
+      }
+    }
+
     current = {
-      x: current.x + (x - current.x) * smoothing,
-      y: current.y + (y - current.y) * smoothing,
+      x: nextX,
+      y: nextY,
+      palmY: smoothPalmY,
+      vx,
+      direction,
       present: true,
       gesture,
+      pullEvent,
     }
     return current
   }

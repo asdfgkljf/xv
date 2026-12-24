@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Hand,
+  Heart,
   Mouse,
   Music2,
   Palette,
@@ -320,7 +321,14 @@ function GuideDialog({ onClose }) {
           <Hand size={19} />
           <div>
             <strong>摄像头手势互动</strong>
-            <p>点击底部「手势」开启摄像头：移动食指可左右引导旋转，张开手掌绽放星光，握拳凝聚树影，拇指与食指捏合触发星焰。视频仅在本地处理。</p>
+            <p>
+              点击底部「手势」开启摄像头：<br />
+              • <strong>向左 / 向右移动手掌</strong>：控制圣诞树向左 / 向右旋转；<br />
+              • <strong>手掌往下拉</strong>：圣诞树化作一颗<strong>跳动的 3D 爱心</strong>；<br />
+              • <strong>手掌上抬或握拳</strong>：变回璀璨圣诞树；<br />
+              • <strong>张开手掌</strong>：星光绽放；<strong>捏合</strong>：绽放星焰。<br />
+              （也可以直接点击右上角的爱心图标一键切换；视频仅在本地处理。）
+            </p>
           </div>
         </div>
         <div className="guide-row">
@@ -347,6 +355,7 @@ function App() {
   const [revealing, setRevealing] = useState(false)
   const [settings, setSettings] = useState(readSavedSettings)
   const [mode, setMode] = useState('tree')
+  const [heartActive, setHeartActive] = useState(false)
   const [panel, setPanel] = useState(null) // 'palette' | 'music' | 'guide' | null
   const [tracking, setTracking] = useState(false)
   const [cameraStatus, setCameraStatus] = useState('off')
@@ -391,6 +400,7 @@ function App() {
           handRef,
           audioRef,
           onStatus: setSceneStatus,
+          onHeartChange: setHeartActive,
         })
         worldRef.current.setMode(latest.mode)
       })
@@ -408,6 +418,9 @@ function App() {
   const statusLabel = {
     idle: '静夜极光',
     float: '星光漂浮',
+    heart: '心跳爱意',
+    left: '向左旋转',
+    right: '向右旋转',
     burst: '星光绽放',
     pinch: '星焰降临',
     hand: '手势引导',
@@ -435,6 +448,16 @@ function App() {
 
           {/* Minimal delicate top-right quick controls */}
           <div className="top-actions" data-sound-control>
+            <button
+              type="button"
+              className={'mini-btn ' + (heartActive ? 'is-heart' : '')}
+              title={heartActive ? '变回圣诞树' : '化身跳动爱心'}
+              aria-label={heartActive ? '变回圣诞树' : '化身跳动爱心'}
+              aria-pressed={heartActive}
+              onClick={() => worldRef.current?.setHeart(!heartActive)}
+            >
+              <Heart size={16} fill={heartActive ? 'currentColor' : 'none'} />
+            </button>
             <button
               type="button"
               className="mini-btn"

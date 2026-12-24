@@ -88,9 +88,13 @@ function withTimeout(promise, ms, code = 'timeout') {
 
 const GESTURE_LABELS = {
   idle: '将手掌置于镜头前',
-  hover: '食指 · 引导旋转',
+  hover: '手掌移向左右可旋转 · 下拉变爱心',
+  left: '← 向左旋转',
+  right: '→ 向右旋转',
+  down: '↓ 往下拉 · 跳动爱心',
+  up: '↑ 上抬 · 变回圣诞树',
   open: '张掌 · 星光绽放',
-  fist: '握拳 · 凝聚树影',
+  fist: '握拳 · 变回树影',
   pinch: '捏合 · 绽放星焰',
 }
 
@@ -129,7 +133,17 @@ export function HandController({ handRef, onStatus }) {
 
     function publish(val) {
       handRef.current = val
-      if (!cancelled) setHint(val.present ? GESTURE_LABELS[val.gesture] || '手势识别中' : '将手掌置于镜头前')
+      if (!cancelled) {
+        if (!val.present) setHint('将手掌置于镜头前')
+        else if (val.pullEvent === 'down') setHint(GESTURE_LABELS.down)
+        else if (val.pullEvent === 'up') setHint(GESTURE_LABELS.up)
+        else if (val.gesture === 'pinch') setHint(GESTURE_LABELS.pinch)
+        else if (val.gesture === 'open') setHint(GESTURE_LABELS.open)
+        else if (val.gesture === 'fist') setHint(GESTURE_LABELS.fist)
+        else if (val.direction === 'left') setHint(GESTURE_LABELS.left)
+        else if (val.direction === 'right') setHint(GESTURE_LABELS.right)
+        else setHint(GESTURE_LABELS.hover)
+      }
       if (cursorRef.current) {
         cursorRef.current.style.display = val.present && val.gesture !== 'fist' ? 'block' : 'none'
         cursorRef.current.style.left = val.x * 100 + '%'

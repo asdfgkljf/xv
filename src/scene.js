@@ -207,7 +207,7 @@ function createSnowfall(lite) {
   return { points, maxCount, mat }
 }
 
-export function createWorld(container, { lite, settings, handRef, audioRef, onStatus }) {
+export function createWorld(container, { lite, settings, handRef, audioRef, onStatus, onHeartChange }) {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const renderer = new THREE.WebGLRenderer({
     alpha: false,
@@ -272,6 +272,9 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
 
   let currentSettings = { ...settings }
   let mode = 'tree' // 'tree' | 'float'
+  let heartMode = false
+  let heart = 0
+  let lastHeartRipple = 0
   let time = 0
   let build = reduceMotion ? 1 : 0
   let spread = 0
@@ -286,6 +289,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
   let lastPinchBurst = 0
   let lastAutoBurst = 0
   let introBurstFired = false
+  let spinVelocity = 0
 
   const targetAuroraA = new THREE.Color(settings.auroraA)
   const targetAuroraB = new THREE.Color(settings.auroraB)
@@ -319,7 +323,20 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     setTimeout(() => !disposed && launchFirework(0.0, 0.64, 1.18), 460)
   }
 
+  function setHeart(next) {
+    const val = Boolean(next)
+    if (val === heartMode) return
+    heartMode = val
+    onHeartChange?.(val)
+    ground.triggerRipple()
+    if (val) {
+      fireworks.burst(new THREE.Vector3(0, 1.8, 0), ['#ff8fb8', '#ffd2e4', '#ffe6ad', '#ff5c93'], lite ? 60 : 110, 4.6, 0.95)
+    }
+  }
+
   function replayIntro() {
+    heartMode = false
+    onHeartChange?.(false)
     build = 0
     introBurstFired = false
     ground.triggerRipple()
@@ -435,7 +452,17 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     const h = handRef.current
     const handOpen = h.present && h.gesture === 'open'
     const handPinch = h.present && h.gesture === 'pinch'
+    const handFist = h.present && h.gesture === 'fist'
     const pointerHold = mouse.down && !mouse.moved
+
+    // Consume one-shot vertical pull events (pull down -> beating heart, pull up / fist -> tree)
+    if (h.present && h.pullEvent === 'down') {
+      h.pullEvent = null
+      setHeart(true)
+    } else if (h.present && (h.pullEvent === 'up' || (handFist && heartMode))) {
+      h.pullEvent = null
+      setHeart(false)
+    }
 
     if (handPinch && now - lastPinchBurst > 650) {
       lastPinchBurst = now
@@ -448,14 +475,36 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     if (burstActive && spread > 0.998) spread = 1
     if (!burstActive && spread < 0.001) spread = 0
 
-    floating = damp(floating, mode === 'float' ? 1 : 0, 2.6, dt)
+    floating = damp(floating, mode === 'float' && !heartMode ? 1 : 0, 2.6, dt)
+    heart = damp(heart, heartMode ? 1 : 0, 4.4, dt)
+    if (heartMode && heart > 0.998) heart = 1
+    if (!heartMode && heart < 0.001) heart = 0
 
-    // Tree rotation: gentle ambient spin + smooth hand steering!
-    if (h.present && h.gesture !== 'fist') {
-      const steer = (h.x - 0.5) * 2.2
-      tree.root.rotation.y += (steer * 0.95) * dt
-    } else if (!reduceMotion) {
-      tree.root.rotation.y += dt * (floating > 0.1 ? 0.16 : 0.115)
+    // Pulse ground aurora ripple ring in sync with heartbeat!
+    if (heart > 0.55) {
+      const bp = (time * 1.15) % 1
+      if (bp > 0.12 && bp < 0.18 && now - lastHeartRipple > 700) {
+        lastHeartRipple = now
+        ground.triggerRipple()
+      }
+    }
+
+    // Tree / Heart rotation: left/right hand gestures + swipe velocity feel!
+    // In heart mode without directional hand input, sway gently facing the viewer so the heart never turns edge-on!
+    if (h.present && !handFist && (h.direction === 'left' || h.direction === 'right')) {
+      const targetSpin = h.direction === 'left' ? -1.35 + h.vx * 8.0 : 1.35 + h.vx * 8.0
+      spinVelocity = damp(spinVelocity, targetSpin, 5.5, dt)
+      tree.root.rotation.y += spinVelocity * dt
+    } else if (heartMode) {
+      const gentleFacing = Math.sin(time * 0.7) * 0.24
+      // Wrap current angle to nearest [-PI, PI] so it turns cleanly forward
+      const cur = ((tree.root.rotation.y + Math.PI) % TAU + TAU) % TAU - Math.PI
+      tree.root.rotation.y = damp(cur, gentleFacing, 3.2, dt)
+      spinVelocity = 0
+    } else {
+      const targetSpin = reduceMotion ? 0 : h.present && !handFist ? h.vx * 9.0 : floating > 0.1 ? 0.16 : 0.115
+      spinVelocity = damp(spinVelocity, targetSpin, 5.5, dt)
+      tree.root.rotation.y += spinVelocity * dt
     }
 
     controls.update()
@@ -475,13 +524,22 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       build,
       spread,
       floating,
+      heart,
       burstWidth,
       audio: audioSmooth,
       pixels,
       camera,
     })
 
-    ground.update(dt, time, targetPrimary, targetRibbon, audioSmooth.bass)
+    const heartPrimary = new THREE.Color('#ff79ad')
+    const heartRibbon = new THREE.Color('#ffe0eb')
+    ground.update(
+      dt,
+      time,
+      targetPrimary.clone().lerp(heartPrimary, heart * 0.85),
+      targetRibbon.clone().lerp(heartRibbon, heart * 0.85),
+      audioSmooth.bass + heart * 0.15,
+    )
 
     snow.mat.uniforms.uTime.value = time
     snow.mat.uniforms.uPixels.value = pixels
@@ -489,17 +547,23 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
 
     fireworks.update(dt, pixels)
 
-    const nextStatus = handPinch
-      ? 'pinch'
-      : burstActive
-        ? 'burst'
-        : h.present
-          ? h.gesture === 'fist'
-            ? 'fist'
-            : 'hand'
-          : mode === 'float'
-            ? 'float'
-            : 'idle'
+    const nextStatus = heartMode
+      ? 'heart'
+      : handPinch
+        ? 'pinch'
+        : burstActive
+          ? 'burst'
+          : h.present
+            ? h.direction === 'left'
+              ? 'left'
+              : h.direction === 'right'
+                ? 'right'
+                : h.gesture === 'fist'
+                  ? 'fist'
+                  : 'hand'
+            : mode === 'float'
+              ? 'float'
+              : 'idle'
     if (nextStatus !== status) {
       status = nextStatus
       onStatus?.(nextStatus)
@@ -517,7 +581,9 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     updateSettings,
     setMode(next) {
       mode = next
+      if (heartMode) setHeart(false)
     },
+    setHeart,
     launchCelebration,
     replayIntro,
     dispose() {
