@@ -16,8 +16,8 @@ const fingers = [
   [17, 18, 20],
 ]
 const trackingGraceMs = 700
-const confirmation = { fist: 120, pinch: 60, open: 60, hover: 80 }
-const releaseDelay = { pinch: 60, fist: 60, open: 0, hover: 0 }
+const confirmation = { fist: 120, pinch: 60, open: 60, pointUp: 90, hover: 80 }
+const releaseDelay = { pinch: 60, fist: 60, open: 0, pointUp: 180, hover: 0 }
 const pinchEnter = 0.36
 const pinchExit = 0.58
 const minPalm = 0.045
@@ -90,10 +90,34 @@ export function createHandTracker() {
     const fist = nearEnough && fullyCurled && thumbTucked
     const pinch = nearEnough && !fist && gap < (current.gesture === 'pinch' ? pinchExit : pinchEnter)
 
+    // Detect index finger pointing UP while middle/ring/pinky fingers are curled!
+    const screenPalm = Math.max(0.04, Math.hypot((marks[9].x - marks[0].x) * aspect, marks[9].y - marks[0].y))
+    const idxDxRaw = (marks[5].x - marks[8].x) * aspect // mirrored: < 0 left, > 0 right
+    const idxDyScreenUp = marks[5].y - marks[8].y // > 0 means pointing UP on screen
+    const idxLen = Math.hypot(idxDxRaw, idxDyScreenUp)
+    const indexStraight = dist(8, 0) > dist(6, 0) * 1.12 && idxLen > Math.max(0.03, screenPalm * 0.42)
+    const otherThreeCurled = [
+      [9, 10, 12],
+      [13, 14, 16],
+      [17, 18, 20],
+    ].every(([base, joint, tip]) => {
+      return dist(tip, 0) < dist(joint, 0) * 1.09 && dist(tip, base) < palmSize * 0.78
+    })
+    const pointUp =
+      nearEnough &&
+      !fist &&
+      !pinch &&
+      !fullyOpen &&
+      indexStraight &&
+      otherThreeCurled &&
+      idxDyScreenUp > screenPalm * 0.42 &&
+      idxDyScreenUp / Math.max(0.001, idxLen) > 0.70
+
     let next = 'hover'
     if (fist) next = 'fist'
     else if (pinch) next = 'pinch'
     else if (fullyOpen) next = 'open'
+    else if (pointUp) next = 'pointUp'
 
     if (next !== candidate) {
       candidate = next
@@ -117,14 +141,6 @@ export function createHandTracker() {
       }
     }
 
-    // Detect index finger pointing direction in mirrored selfie coordinates
-    // In raw unmirrored webcam coords: screen-left = raw +X (marks[8].x > marks[5].x)
-    const idxDxRaw = (marks[5].x - marks[8].x) * aspect // < 0 = pointing LEFT, > 0 = pointing RIGHT
-    const idxDyRaw = marks[8].y - marks[5].y
-    const idxLen = Math.hypot(idxDxRaw, idxDyRaw)
-    const indexExtended = dist(8, 0) > dist(6, 0) * 1.09 && idxLen > Math.max(0.03, palmSize * 0.42)
-    const horizontalRatio = Math.abs(idxDxRaw) / Math.max(0.001, idxLen)
-
     const rawX = Math.min(1, Math.max(0, 1 - (marks[0].x * 0.35 + marks[9].x * 0.35 + marks[8].x * 0.3)))
     const rawY = Math.min(1, Math.max(0, marks[8].y))
     const rawPalmY = Math.min(1, Math.max(0, (marks[0].y + marks[9].y) * 0.5))
@@ -136,14 +152,13 @@ export function createHandTracker() {
 
     const vx = current.present ? Math.max(-0.25, Math.min(0.25, nextX - current.x)) : 0
 
-    // Direction comes from WHERE the index finger points (not just hand position!)
-    // Use hysteresis so holding a sideways point never flickers
+    // Sideways pointing direction ONLY activates when not pointing straight up / open / fist / pinch
     const prevDir = current.direction
     const enterRatio = 0.44
     const exitRatio = 0.30
-    const isPointingGesture = gesture === 'hover' && indexExtended
+    const horizontalRatio = Math.abs(idxDxRaw) / Math.max(0.001, idxLen)
     let direction = 'center'
-    if (isPointingGesture) {
+    if (gesture === 'hover' && indexStraight) {
       const thresh = prevDir === 'left' || prevDir === 'right' ? exitRatio : enterRatio
       if (horizontalRatio > thresh) {
         direction = idxDxRaw < 0 ? 'left' : 'right'
@@ -151,11 +166,22 @@ export function createHandTracker() {
     }
 
     // Track recent vertical history for effortless pull-down / lift-up detection
-    history.push({ t: now, y: smoothPalmY })
-    history = history.filter((item) => now - item.t <= WINDOW_MS)
+    // Reset history while holding pointUp or fist so releasing them never triggers a false heart morph!
+    if (!nearEnough || gesture === 'fist' || gesture === 'pointUp') {
+      history = [{ t: now, y: smoothPalmY }]
+    } else {
+      history.push({ t: now, y: smoothPalmY })
+      history = history.filter((item) => now - item.t <= WINDOW_MS)
+    }
 
     let pullEvent = null
-    if (nearEnough && gesture !== 'fist' && now - lastPullAt > PULL_COOLDOWN_MS && history.length >= 4) {
+    if (
+      nearEnough &&
+      gesture !== 'fist' &&
+      gesture !== 'pointUp' &&
+      now - lastPullAt > PULL_COOLDOWN_MS &&
+      history.length >= 4
+    ) {
       let minY = smoothPalmY
       let maxY = smoothPalmY
       for (const item of history) {

@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { createSky } from './sky'
 import { createTree, TREE_START_Y } from './tree'
-import { createFireworks } from './fireworks'
+import { createFireworks, FIREWORK_PALETTES, FIREWORK_PHRASES } from './fireworks'
 import { createRng } from './random'
 
 const TAU = Math.PI * 2
@@ -207,7 +207,7 @@ function createSnowfall(lite) {
   return { points, maxCount, mat }
 }
 
-export function createWorld(container, { lite, settings, handRef, audioRef, onStatus, onHeartChange }) {
+export function createWorld(container, { lite, settings, handRef, audioRef, onStatus, onHeartChange, onFireworksChange, onGrandText }) {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const renderer = new THREE.WebGLRenderer({
     alpha: false,
@@ -274,6 +274,20 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
   let mode = 'tree' // 'tree' | 'float'
   let heartMode = false
   let heart = 0
+  let fireworksButtonMode = false
+  let fireworksActive = false
+  let lastFireworksActive = false
+  let nextRocketAt = 0
+  let nextGrandAt = 0
+  let grandId = 0
+  let paletteBag = []
+  let phraseBag = []
+  let cnFontBag = []
+  let enFontBag = []
+  let lastPaletteIdx = -1
+  let lastPhraseIdx = -1
+  let lastCnFontIdx = -1
+  let lastEnFontIdx = -1
   let lastHeartRipple = 0
   let time = 0
   let build = reduceMotion ? 1 : 0
@@ -290,6 +304,87 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
   let lastAutoBurst = 0
   let introBurstFired = false
   let spinVelocity = 0
+
+  function drawShuffled(length, bag, lastIdx) {
+    if (bag.length === 0) {
+      for (let i = 0; i < length; i++) bag.push(i)
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[bag[i], bag[j]] = [bag[j], bag[i]]
+      }
+      if (bag[bag.length - 1] === lastIdx && bag.length > 1) {
+        ;[bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]]
+      }
+    }
+    return bag.pop()
+  }
+
+  function nextFireworkPalette() {
+    const idx = drawShuffled(FIREWORK_PALETTES.length, paletteBag, lastPaletteIdx)
+    lastPaletteIdx = idx
+    return FIREWORK_PALETTES[idx]
+  }
+
+  function nextGrandPhrase() {
+    const idx = drawShuffled(FIREWORK_PHRASES.length, phraseBag, lastPhraseIdx)
+    lastPhraseIdx = idx
+    return FIREWORK_PHRASES[idx]
+  }
+
+  function nextGrandFontIndex(isCn) {
+    const count = isCn ? 6 : 7
+    const bag = isCn ? cnFontBag : enFontBag
+    const last = isCn ? lastCnFontIdx : lastEnFontIdx
+    const idx = drawShuffled(count, bag, last)
+    if (isCn) lastCnFontIdx = idx
+    else lastEnFontIdx = idx
+    return idx
+  }
+
+  const projTmp = new THREE.Vector3()
+  function spawnRisingRocket(grand = false) {
+    const palette = nextFireworkPalette()
+    const aspect = Math.max(0.65, container.clientWidth / Math.max(1, container.clientHeight))
+    const spreadX = Math.min(14.5, 10.5 * aspect)
+    const side = Math.random() < 0.5 ? -1 : 1
+    // Grand text rockets spread freely across a wide natural upper-sky range!
+    const grandTargetX = (Math.random() - 0.5) * Math.min(14.0, 9.2 * aspect)
+    const startX = grand ? grandTargetX + (Math.random() - 0.5) * 2.2 : side * (3.6 + Math.random() * spreadX)
+    const targetX = grand ? grandTargetX : startX + (Math.random() - 0.5) * 2.6
+    const targetY = grand ? 4.4 + Math.random() * 4.0 : 3.6 + Math.random() * 5.2
+    const z = grand ? -2.2 - Math.random() * 1.8 : -3.5 - Math.random() * 5.5
+
+    fireworks.launchRocket({
+      start: new THREE.Vector3(startX, -11.2, z),
+      target: new THREE.Vector3(targetX, targetY, z),
+      paletteColors: palette,
+      grand,
+      onExplode: (worldPos) => {
+        ground.triggerRipple()
+        if (grand) {
+          const text = nextGrandPhrase()
+          const isCn = /[\u4e00-\u9fff]/.test(text)
+          projTmp.copy(worldPos).project(camera)
+          // Keep randomly scattered within upper-middle sky, away from edges & top-left blessing text
+          const sx = THREE.MathUtils.clamp((projTmp.x * 0.5 + 0.5) * 100, 30, 76)
+          const sy = THREE.MathUtils.clamp((-projTmp.y * 0.5 + 0.5) * 100, 14, 38)
+          onGrandText?.({
+            id: ++grandId,
+            text,
+            isCn,
+            x: sx,
+            y: sy,
+            colors: palette,
+            fontIndex: nextGrandFontIndex(isCn),
+          })
+        }
+      },
+    })
+  }
+
+  function setFireworksShow(next) {
+    fireworksButtonMode = Boolean(next)
+  }
 
   const targetAuroraA = new THREE.Color(settings.auroraA)
   const targetAuroraB = new THREE.Color(settings.auroraB)
@@ -479,6 +574,33 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     const handOpen = h.present && h.gesture === 'open'
     const handPinch = h.present && h.gesture === 'pinch'
     const handFist = h.present && h.gesture === 'fist'
+    const handPointUp = h.present && h.gesture === 'pointUp'
+
+    // Continuous fireworks show while index finger points UP (or toggled via top-right button)
+    fireworksActive = handPointUp || fireworksButtonMode
+    if (fireworksActive !== lastFireworksActive) {
+      lastFireworksActive = fireworksActive
+      onFireworksChange?.(fireworksActive)
+      if (fireworksActive) {
+        // Immediate lively kickoff + first grand pyrotechnic text firework quickly (~1.5s)!
+        spawnRisingRocket(false)
+        spawnRisingRocket(false)
+        nextRocketAt = now + 450
+        nextGrandAt = now + 1450
+      }
+    }
+    if (fireworksActive) {
+      if (now >= nextRocketAt) {
+        spawnRisingRocket(false)
+        if (Math.random() < 0.3) spawnRisingRocket(false)
+        nextRocketAt = now + 480 + Math.random() * 420
+      }
+      if (now >= nextGrandAt) {
+        spawnRisingRocket(true)
+        // Minimum 6–9 seconds between every grand firework text!
+        nextGrandAt = now + 6000 + Math.random() * 3000
+      }
+    }
 
     // Consume one-shot vertical pull events (pull down -> beating heart, pull up / fist -> tree)
     if (h.present && h.pullEvent === 'down') {
@@ -581,23 +703,25 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
 
     fireworks.update(dt, pixels)
 
-    const nextStatus = turnDir === 'left'
-      ? 'left'
-      : turnDir === 'right'
-        ? 'right'
-        : heartMode
-          ? 'heart'
-          : handPinch
-            ? 'pinch'
-            : burstActive
-              ? 'burst'
-              : h.present
-                ? h.gesture === 'fist'
-                  ? 'fist'
-                  : 'hand'
-                : mode === 'float'
-                  ? 'float'
-                  : 'idle'
+    const nextStatus = fireworksActive
+      ? 'fireworks'
+      : turnDir === 'left'
+        ? 'left'
+        : turnDir === 'right'
+          ? 'right'
+          : heartMode
+            ? 'heart'
+            : handPinch
+              ? 'pinch'
+              : burstActive
+                ? 'burst'
+                : h.present
+                  ? h.gesture === 'fist'
+                    ? 'fist'
+                    : 'hand'
+                  : mode === 'float'
+                    ? 'float'
+                    : 'idle'
     if (nextStatus !== status) {
       status = nextStatus
       onStatus?.(nextStatus)
@@ -618,6 +742,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       if (heartMode) setHeart(false)
     },
     setHeart,
+    setFireworksShow,
     launchCelebration,
     replayIntro,
     dispose() {

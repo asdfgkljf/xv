@@ -88,9 +88,10 @@ function withTimeout(promise, ms, code = 'timeout') {
 
 const GESTURE_LABELS = {
   idle: '将手掌置于镜头前',
-  hover: '食指指左/指右可旋转 · 下拉变爱心',
+  hover: '食指指左/指右旋转 · 指上烟花 · 下拉爱心',
   left: '← 食指指左 · 向左旋转',
   right: '→ 食指指右 · 向右旋转',
+  pointUp: '☝ 食指指上 · 烟花盛典',
   down: '↓ 往下拉 · 跳动爱心',
   up: '↑ 上抬 · 变回圣诞树',
   open: '张掌 · 星光绽放',
@@ -135,6 +136,7 @@ export function HandController({ handRef, onStatus }) {
       handRef.current = val
       if (!cancelled) {
         if (!val.present) setHint('将手掌置于镜头前')
+        else if (val.gesture === 'pointUp') setHint(GESTURE_LABELS.pointUp)
         else if (val.pullEvent === 'down') setHint(GESTURE_LABELS.down)
         else if (val.pullEvent === 'up') setHint(GESTURE_LABELS.up)
         else if (val.gesture === 'pinch') setHint(GESTURE_LABELS.pinch)
@@ -197,9 +199,9 @@ export function HandController({ handRef, onStatus }) {
         ctx.lineTo(marks[b].x * w, marks[b].y * h)
       }
       ctx.stroke()
-      // Highlight index finger clearly when pointing left / right
-      if (tracked.direction === 'left' || tracked.direction === 'right') {
-        ctx.strokeStyle = '#ffe5ab'
+      // Highlight index finger clearly when pointing left / right / straight up
+      if (tracked.direction === 'left' || tracked.direction === 'right' || tracked.gesture === 'pointUp') {
+        ctx.strokeStyle = tracked.gesture === 'pointUp' ? '#ff9ad5' : '#ffe5ab'
         ctx.lineWidth = 4
         ctx.beginPath()
         ctx.moveTo(marks[5].x * w, marks[5].y * h)

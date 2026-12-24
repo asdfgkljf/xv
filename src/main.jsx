@@ -273,6 +273,56 @@ function MusicSheet({ sound, onClose }) {
   )
 }
 
+const LATIN_GRAND_FONTS = [
+  { family: "'Cormorant Local', Georgia, serif", style: 'italic', weight: 500, spacing: '0.04em' },
+  { family: "'Cormorant Local', Georgia, serif", style: 'normal', weight: 600, spacing: '0.11em' },
+  { family: "'Brush Script MT', 'Segoe Script', 'Apple Chancery', cursive", style: 'normal', weight: 400, spacing: '0.03em' },
+  { family: "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif", style: 'italic', weight: 600, spacing: '0.05em' },
+  { family: "'Lucida Handwriting', 'Segoe Print', 'Comic Sans MS', cursive", style: 'normal', weight: 400, spacing: '0.02em' },
+  { family: "Georgia, 'Times New Roman', serif", style: 'italic', weight: 700, spacing: '0.05em' },
+  { family: "'Trebuchet MS', 'Optima', 'Avenir Next', sans-serif", style: 'normal', weight: 600, spacing: '0.14em' },
+]
+
+const CHINESE_GRAND_FONTS = [
+  { family: "'STXingkai', 'STKaiti', 'KaiTi', serif", style: 'normal', weight: 400, spacing: '0.16em' },
+  { family: "'STKaiti', 'KaiTi', 'Kaiti SC', serif", style: 'normal', weight: 600, spacing: '0.18em' },
+  { family: "'LiSu', 'STKaiti', 'KaiTi', serif", style: 'normal', weight: 400, spacing: '0.18em' },
+  { family: "'STSong', 'Songti SC', 'SimSun', serif", style: 'normal', weight: 600, spacing: '0.2em' },
+  { family: "'FangSong', 'STFangsong', serif", style: 'normal', weight: 600, spacing: '0.2em' },
+  { family: "'YouYuan', 'Microsoft YaHei', sans-serif", style: 'normal', weight: 600, spacing: '0.16em' },
+]
+
+function FireworkTexts({ items }) {
+  return (
+    <div className="fw-text-layer" aria-hidden="true">
+      {items.map((item) => {
+        const list = item.isCn ? CHINESE_GRAND_FONTS : LATIN_GRAND_FONTS
+        const font = list[item.fontIndex % list.length]
+        const [c1, c2, c3] = item.colors
+        return (
+          <div
+            key={item.id}
+            className={'fw-text-burst ' + (item.isCn ? 'is-cn' : '')}
+            style={{
+              left: `${item.x}%`,
+              top: `${item.y}%`,
+              fontFamily: font.family,
+              fontStyle: font.style,
+              fontWeight: font.weight,
+              letterSpacing: font.spacing,
+              '--fw-c1': c1,
+              '--fw-c2': c2,
+              '--fw-c3': c3,
+            }}
+          >
+            {item.text}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function GuideDialog({ onClose }) {
   const ref = useRef(null)
   useEffect(() => {
@@ -323,11 +373,12 @@ function GuideDialog({ onClose }) {
             <strong>摄像头手势互动</strong>
             <p>
               点击底部「手势」开启摄像头：<br />
+              • <strong>食指向上指（其余握拳）</strong>：持续从底部升起多彩烟花，松开手势恢复原状；<br />
               • <strong>食指指向左边 / 右边</strong>（或键盘 ← / →）：控制圣诞树 / 爱心向左 / 向右旋转；<br />
               • <strong>手掌往下拉</strong>：圣诞树化作一颗<strong>跳动的 3D 爱心</strong>；<br />
               • <strong>手掌上抬或握拳</strong>：变回璀璨圣诞树；<br />
               • <strong>张开手掌</strong>：星光绽放；<strong>捏合</strong>：绽放星焰。<br />
-              （也可以直接点击右上角的爱心图标一键切换；视频仅在本地处理。）
+              （也可以点击右上角爱心 / 魔法棒图标一键切换；视频仅在本地处理。）
             </p>
           </div>
         </div>
@@ -356,7 +407,10 @@ function App() {
   const [settings, setSettings] = useState(readSavedSettings)
   const [mode, setMode] = useState('tree')
   const [heartActive, setHeartActive] = useState(false)
+  const [fireworksActive, setFireworksActive] = useState(false)
+  const [grandTexts, setGrandTexts] = useState([])
   const [panel, setPanel] = useState(null) // 'palette' | 'music' | 'guide' | null
+  const textTimersRef = useRef(new Set())
   const [tracking, setTracking] = useState(false)
   const [cameraStatus, setCameraStatus] = useState('off')
   const [sceneStatus, setSceneStatus] = useState('idle')
@@ -401,6 +455,15 @@ function App() {
           audioRef,
           onStatus: setSceneStatus,
           onHeartChange: setHeartActive,
+          onFireworksChange: setFireworksActive,
+          onGrandText: (payload) => {
+            setGrandTexts((prev) => [...prev.slice(-2), payload])
+            const t = setTimeout(() => {
+              setGrandTexts((prev) => prev.filter((item) => item.id !== payload.id))
+              textTimersRef.current.delete(t)
+            }, 4100)
+            textTimersRef.current.add(t)
+          },
         })
         worldRef.current.setMode(latest.mode)
       })
@@ -410,6 +473,8 @@ function App() {
       })
     return () => {
       cancelled = true
+      textTimersRef.current.forEach(clearTimeout)
+      textTimersRef.current.clear()
       worldRef.current?.dispose()
       worldRef.current = null
     }
@@ -418,6 +483,7 @@ function App() {
   const statusLabel = {
     idle: '静夜极光',
     float: '星光漂浮',
+    fireworks: '烟花盛典',
     heart: '心跳爱意',
     left: '向左旋转',
     right: '向右旋转',
@@ -445,6 +511,7 @@ function App() {
       {revealing && (
         <>
           <div className="vignette" aria-hidden="true" />
+          <FireworkTexts items={grandTexts} />
 
           {/* Minimal delicate top-right quick controls */}
           <div className="top-actions" data-sound-control>
@@ -460,10 +527,11 @@ function App() {
             </button>
             <button
               type="button"
-              className="mini-btn"
-              title="绽放极光星焰"
-              aria-label="绽放极光星焰"
-              onClick={() => worldRef.current?.launchCelebration()}
+              className={'mini-btn ' + (fireworksActive ? 'is-fireworks' : '')}
+              title={fireworksActive ? '停止烟花盛典' : '开启烟花盛典'}
+              aria-label={fireworksActive ? '停止烟花盛典' : '开启烟花盛典'}
+              aria-pressed={fireworksActive}
+              onClick={() => worldRef.current?.setFireworksShow(!fireworksActive)}
             >
               <Wand2 size={16} />
             </button>

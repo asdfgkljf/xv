@@ -330,6 +330,72 @@ body,
   box-shadow: 0 0 22px color-mix(in srgb, var(--accent-c) 42%, transparent);
   animation: heartBtnBeat 0.87s ease-in-out infinite;
 }
+.mini-btn.is-fireworks {
+  color: #ffe49e;
+  border-color: rgba(255, 214, 112, 0.82);
+  box-shadow: 0 0 24px rgba(255, 198, 92, 0.45);
+  animation: fwBtnGlow 1.15s ease-in-out infinite alternate;
+}
+@keyframes fwBtnGlow {
+  from { transform: scale(1); filter: brightness(1); }
+  to { transform: scale(1.1); filter: brightness(1.25); }
+}
+
+/* ===== Grand Firework Text Layer ===== */
+.fw-text-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  overflow: hidden;
+}
+.fw-text-burst {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: clamp(20px, 2.9vw, 38px);
+  line-height: 1.18;
+  padding: 6px 14px;
+  color: transparent;
+  background: linear-gradient(125deg, var(--fw-c1), var(--fw-c2) 52%, var(--fw-c3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter:
+    drop-shadow(0 2px 9px rgba(3, 8, 18, 0.82))
+    drop-shadow(0 0 11px var(--fw-c1))
+    drop-shadow(0 0 24px var(--fw-c3));
+  animation: fwTextBloom 4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fw-text-burst.is-cn {
+  font-size: clamp(22px, 3.2vw, 42px);
+}
+@keyframes fwTextBloom {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.35);
+    filter: blur(8px) brightness(2.2) drop-shadow(0 0 24px var(--fw-c1));
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+    filter: blur(0px) brightness(1.4) drop-shadow(0 2px 9px rgba(3, 8, 18, 0.82)) drop-shadow(0 0 14px var(--fw-c1)) drop-shadow(0 0 30px var(--fw-c3));
+  }
+  26% {
+    opacity: 1;
+    transform: translate(-50%, -51%) scale(1);
+    filter: blur(0px) brightness(1.1) drop-shadow(0 2px 9px rgba(3, 8, 18, 0.82)) drop-shadow(0 0 11px var(--fw-c1)) drop-shadow(0 0 24px var(--fw-c3));
+  }
+  74% {
+    opacity: 1;
+    transform: translate(-50%, -56%) scale(1.02);
+    filter: blur(0px) brightness(1.06) drop-shadow(0 2px 9px rgba(3, 8, 18, 0.82)) drop-shadow(0 0 12px var(--fw-c2)) drop-shadow(0 0 26px var(--fw-c3));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -68%) scale(1.08);
+    filter: blur(5px) brightness(0.9) drop-shadow(0 0 18px var(--fw-c3));
+  }
+}
 @keyframes heartBtnBeat {
   0%, 100% { transform: scale(1); }
   14% { transform: scale(1.16); }
