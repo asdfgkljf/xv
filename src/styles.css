@@ -325,9 +325,9 @@ body,
   border-color: color-mix(in srgb, var(--accent-a) 55%, transparent);
 }
 .mini-btn.is-heart {
-  color: #ff8fb8;
-  border-color: rgba(255, 143, 184, 0.72);
-  box-shadow: 0 0 22px rgba(255, 110, 165, 0.35);
+  color: var(--accent-c);
+  border-color: color-mix(in srgb, var(--accent-c) 72%, transparent);
+  box-shadow: 0 0 22px color-mix(in srgb, var(--accent-c) 42%, transparent);
   animation: heartBtnBeat 0.87s ease-in-out infinite;
 }
 @keyframes heartBtnBeat {

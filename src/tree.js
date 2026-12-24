@@ -135,13 +135,13 @@ const particleVertex = `
     else if (aColorMix < 3.5) col = mix(vec3(0.95, 0.98, 1.0), uSecondary, 0.25);
     else col = uRibbon;
 
-    // Blend softly into rich velvet ruby-rose / champagne tones when morphed into a beating heart
+    // Blend harmoniously using the user's active palette colors (primary / accent / ribbon / secondary)!
     vec3 heartCol = mix(
-      vec3(0.98, 0.16, 0.44),
-      mix(vec3(1.0, 0.44, 0.66), vec3(1.0, 0.72, 0.56), aSeed * 0.7),
-      clamp(aColorMix * 0.24 + 0.12, 0.0, 1.0)
+      mix(uPrimary, uAccent, clamp(aSeed * 0.85, 0.0, 1.0)),
+      mix(uRibbon, vec3(1.0, 0.98, 0.96), 0.35),
+      smoothstep(0.55, 1.0, clamp(aColorMix * 0.32 + 0.1, 0.0, 1.0)) * 0.65
     );
-    col = mix(col, heartCol, heartT * 0.94);
+    col = mix(col, heartCol, heartT * 0.9);
 
     vBurst = smoothstep(0.05, 0.78, uSpread);
     float wave = 0.5 + 0.5 * sin(uTime * (1.4 + aSeed * 3.2) + s * 4.0);
@@ -152,14 +152,14 @@ const particleVertex = `
       uGarland
     );
 
-    float audioBoost = 1.0 + uBass * 0.24 + uMid * 0.22 + uTreble * 0.16 * aKind + heartbeat * heartT * 0.42;
-    float heartDim = mix(1.0, 0.86, heartT);
+    float audioBoost = 1.0 + uBass * 0.24 + uMid * 0.22 + uTreble * 0.16 * aKind + heartbeat * heartT * 0.38;
+    float heartDim = mix(1.0, 0.78, heartT);
     vColor = col * aBrightness * sparkle * audioBoost * (1.0 + 1.15 * vBurst) * heartDim;
     vKind = aKind;
     vAlpha = smoothstep(0.0, 0.18, buildWindow);
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float sparkSize = aSize * mix(1.0, 0.96, heartT) + vBurst * (3.2 + 4.8 * aSeed * aSeed) + chase * uGarland * 3.2 * (1.0 - heartT) + heartbeat * heartT * 2.1;
+    float sparkSize = aSize * mix(1.0, 0.90, heartT) + vBurst * (3.2 + 4.8 * aSeed * aSeed) + chase * uGarland * 3.2 * (1.0 - heartT) + heartbeat * heartT * 1.9;
     gl_PointSize = clamp(sparkSize * uPixels * 34.0 / max(1.0, -mv.z) * (1.0 + uBass * 0.08), 0.8, 92.0);
     gl_Position = projectionMatrix * mv;
   }
@@ -846,6 +846,169 @@ function createFireflies(sharedUniforms, lite) {
   return pts
 }
 
+function createHeartLines(lite) {
+  // Poetic layered glowing silk heart contours + delicate wireframe meridians + twin orbital halos
+  const group = new THREE.Group()
+  const centerY = 2.05
+  group.position.set(0, centerY, 0)
+
+  const makeHeartCurve = (scale, zOffset = 0, wobble = 0) => {
+    const segs = lite ? 96 : 160
+    const pts = []
+    for (let i = 0; i < segs; i++) {
+      const t = (i / segs) * TAU
+      const hx = 16 * Math.pow(Math.sin(t), 3)
+      const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+      pts.push(new THREE.Vector3(hx * scale, hy * scale, zOffset + Math.sin(t * 2) * wobble))
+    }
+    return new THREE.CatmullRomCurve3(pts, true)
+  }
+
+  // Three nested luminous silk heart ribbons
+  const matOuter = new THREE.MeshBasicMaterial({
+    color: '#ffe4a8',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  const matMid = new THREE.MeshBasicMaterial({
+    color: '#63f0c4',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  const matEcho = new THREE.MeshBasicMaterial({
+    color: '#ff8ea3',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  })
+
+  const tubeOuter = new THREE.Mesh(new THREE.TubeGeometry(makeHeartCurve(0.365, 0.25, 0.18), lite ? 120 : 200, 0.036, 6, true), matOuter)
+  const tubeBack = new THREE.Mesh(new THREE.TubeGeometry(makeHeartCurve(0.365, -0.25, -0.18), lite ? 120 : 200, 0.028, 5, true), matMid)
+  const tubeInner = new THREE.Mesh(new THREE.TubeGeometry(makeHeartCurve(0.30, 0.45, 0.1), lite ? 100 : 160, 0.018, 5, true), matEcho)
+  const tubeEcho = new THREE.Mesh(new THREE.TubeGeometry(makeHeartCurve(0.415, -0.55, 0.25), lite ? 100 : 160, 0.015, 5, true), matEcho)
+  group.add(tubeOuter, tubeBack, tubeInner, tubeEcho)
+
+  // Delicate harmonic crystalline wireframe threads spanning front & back lobes
+  const threadPositions = []
+  const meridianCount = lite ? 16 : 26
+  for (let i = 0; i < meridianCount; i++) {
+    const t = (i / meridianCount) * TAU
+    const hx = 16 * Math.pow(Math.sin(t), 3) * 0.362
+    const hy = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * 0.362
+    const depth = 1.65 * (0.55 + 0.45 * Math.abs(Math.sin(t)))
+    const steps = 8
+    for (let s = 0; s < steps; s++) {
+      const a1 = -Math.PI * 0.5 + (s / steps) * Math.PI
+      const a2 = -Math.PI * 0.5 + ((s + 1) / steps) * Math.PI
+      const f1 = Math.cos(a1)
+      const f2 = Math.cos(a2)
+      threadPositions.push(
+        hx * (0.28 + f1 * 0.72), hy * (0.28 + f1 * 0.72), Math.sin(a1) * depth,
+        hx * (0.28 + f2 * 0.72), hy * (0.28 + f2 * 0.72), Math.sin(a2) * depth,
+      )
+    }
+  }
+  const threadGeo = new THREE.BufferGeometry()
+  threadGeo.setAttribute('position', new THREE.Float32BufferAttribute(threadPositions, 3))
+  const threadMat = new THREE.LineBasicMaterial({
+    color: '#ffe4a8',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  const threads = new THREE.LineSegments(threadGeo, threadMat)
+  group.add(threads)
+
+  // Twin tilted gossamer orbital halo rings gently circling the beating heart
+  const makeOrbit = (rx, ry, rotX, rotY, rotZ) => {
+    const pts = Array.from({ length: 128 }, (_, i) => {
+      const a = (i / 128) * TAU
+      return new THREE.Vector3(Math.cos(a) * rx, Math.sin(a) * ry, 0)
+    })
+    const geo = new THREE.BufferGeometry().setFromPoints(pts)
+    const mat = new THREE.LineBasicMaterial({
+      color: '#ffe4a8',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    })
+    const loop = new THREE.LineLoop(geo, mat)
+    loop.rotation.set(rotX, rotY, rotZ)
+    return { loop, mat, rx, ry }
+  }
+  const orbitA = makeOrbit(8.4, 2.55, 0.28, -0.18, 0.24)
+  const orbitB = makeOrbit(7.6, 2.25, -0.32, 0.24, -0.30)
+  group.add(orbitA.loop, orbitB.loop)
+
+  // Two luminous tiny traveling pearls sliding smoothly along the orbital halos
+  const pearlGeo = new THREE.SphereGeometry(0.14, 12, 10)
+  const pearlMat = new THREE.MeshBasicMaterial({
+    color: '#fff8ec',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  const pearlA = new THREE.Mesh(pearlGeo, pearlMat)
+  const pearlB = new THREE.Mesh(pearlGeo, pearlMat)
+  orbitA.loop.add(pearlA)
+  orbitB.loop.add(pearlB)
+
+  function update(time, heart, beatPulse, colors, bass) {
+    const vis = THREE.MathUtils.smoothstep(heart, 0.12, 0.92)
+    group.visible = vis > 0.005
+    if (!group.visible) return
+
+    const pulseScale = 1.0 + beatPulse * (0.105 + bass * 0.04)
+    const appear = 0.5 + 0.5 * vis
+    group.scale.setScalar(appear * pulseScale)
+
+    // Sync EVERY glowing heart line directly to the user's chosen palette!
+    matOuter.color.copy(colors.ribbon).lerp(new THREE.Color('#ffffff'), 0.28)
+    matMid.color.copy(colors.primary)
+    matEcho.color.copy(colors.accent)
+    threadMat.color.copy(colors.primary).lerp(colors.secondary, 0.4)
+    orbitA.mat.color.copy(colors.ribbon)
+    orbitB.mat.color.copy(colors.accent)
+    pearlMat.color.copy(colors.secondary).lerp(new THREE.Color('#ffffff'), 0.45)
+
+    matOuter.opacity = vis * (0.58 + beatPulse * 0.34)
+    matMid.opacity = vis * (0.36 + beatPulse * 0.22)
+    matEcho.opacity = vis * (0.28 + Math.sin(time * 1.4) * 0.08 + beatPulse * 0.18)
+    threadMat.opacity = vis * (0.15 + beatPulse * 0.12)
+    orbitA.mat.opacity = vis * (0.44 + bass * 0.18)
+    orbitB.mat.opacity = vis * (0.34 + bass * 0.16)
+    pearlMat.opacity = vis * 0.92
+
+    tubeEcho.rotation.z = Math.sin(time * 0.8) * 0.035
+    tubeInner.rotation.z = -Math.sin(time * 0.9) * 0.025
+    orbitA.loop.rotation.z = 0.24 + Math.sin(time * 0.45) * 0.06
+    orbitB.loop.rotation.z = -0.30 + Math.cos(time * 0.4) * 0.07
+
+    const a1 = time * 0.72
+    const a2 = -time * 0.58 + Math.PI
+    pearlA.position.set(Math.cos(a1) * orbitA.rx, Math.sin(a1) * orbitA.ry, 0)
+    pearlB.position.set(Math.cos(a2) * orbitB.rx, Math.sin(a2) * orbitB.ry, 0)
+    pearlA.scale.setScalar(1 + beatPulse * 0.55)
+    pearlB.scale.setScalar(1 + beatPulse * 0.45)
+  }
+
+  return { group, update }
+}
+
 export function createTree(lite, initialSettings) {
   const root = new THREE.Group()
   const body = new THREE.Group()
@@ -873,13 +1036,14 @@ export function createTree(lite, initialSettings) {
   const decor = createDecorations(lite)
   const topper = createStarTopper()
   const fireflies = createFireflies(sharedUniforms, lite)
-  const heartGlow = new THREE.PointLight('#ff4d88', 0, 22, 1.8)
+  const heartLines = createHeartLines(lite)
+  const heartGlow = new THREE.PointLight('#63f0c4', 0, 22, 1.8)
   heartGlow.position.set(0, 2.15, 2.6)
 
   // Keep bulbs in root so they morph into the heart cleanly even when ornaments dissolve!
   ribbons.group.remove(ribbons.bulbs)
   body.add(innerCore.group, ribbons.group, decor.group, topper.group)
-  root.add(ribbons.bulbs, fireflies, heartGlow)
+  root.add(ribbons.bulbs, heartLines.group, fireflies, heartGlow)
 
   let particleCount = initialSettings.particles
   let cloud = createParticleCloud(buildTreeParticleRows(lite ? Math.min(particleCount, 3800) : particleCount), sharedUniforms, false)
@@ -958,10 +1122,17 @@ export function createTree(lite, initialSettings) {
     body.visible = bodyScale > 0.015
     body.scale.setScalar(bodyScale)
 
-    // Warm rose glow pulsing with heartbeat
+    // Palette-synced glow & delicate luminous silk lines pulsing with heartbeat
     const bp = (time * 1.15) % 1
     const beatPulse = Math.exp(-Math.pow((bp - 0.14) * 14, 2)) + Math.exp(-Math.pow((bp - 0.30) * 18, 2)) * 0.65
+    heartGlow.color.copy(sharedUniforms.uPrimary.value).lerp(sharedUniforms.uAccent.value, 0.45)
     heartGlow.intensity = heart * (9 + beatPulse * 14 + audio.bass * 6)
+    heartLines.update(time, heart, beatPulse, {
+      primary: sharedUniforms.uPrimary.value,
+      secondary: sharedUniforms.uSecondary.value,
+      accent: sharedUniforms.uAccent.value,
+      ribbon: sharedUniforms.uRibbon.value,
+    }, audio.bass)
 
     // Star topper gleams with build-in & music beat
     const starAppear = THREE.MathUtils.smoothstep(build, 0.68, 1.0) * nonHeart

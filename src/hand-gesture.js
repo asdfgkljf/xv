@@ -129,8 +129,8 @@ export function createHandTracker() {
 
     const vx = current.present ? Math.max(-0.25, Math.min(0.25, nextX - current.x)) : 0
     let direction = 'center'
-    if (nextX < 0.35 || vx < -0.022) direction = 'left'
-    else if (nextX > 0.65 || vx > 0.022) direction = 'right'
+    if (nextX < 0.42 || vx < -0.012) direction = 'left'
+    else if (nextX > 0.58 || vx > 0.012) direction = 'right'
 
     // Track recent vertical history for effortless pull-down / lift-up detection
     history.push({ t: now, y: smoothPalmY })

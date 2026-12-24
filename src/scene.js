@@ -330,7 +330,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     onHeartChange?.(val)
     ground.triggerRipple()
     if (val) {
-      fireworks.burst(new THREE.Vector3(0, 1.8, 0), ['#ff8fb8', '#ffd2e4', '#ffe6ad', '#ff5c93'], lite ? 60 : 110, 4.6, 0.95)
+      fireworks.burst(new THREE.Vector3(0, 2.0, 0), getPaletteArray(), lite ? 60 : 110, 4.6, 0.95)
     }
   }
 
@@ -366,10 +366,23 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     ground.triggerRipple()
   }
 
+  const keyState = { left: false, right: false }
+  const onKeyDown = (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+    if (e.key === 'ArrowLeft') keyState.left = true
+    else if (e.key === 'ArrowRight') keyState.right = true
+  }
+  const onKeyUp = (e) => {
+    if (e.key === 'ArrowLeft') keyState.left = false
+    else if (e.key === 'ArrowRight') keyState.right = false
+  }
+
   surface.addEventListener('pointerdown', onPointerDown)
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
   surface.addEventListener('dblclick', onDoubleClick)
 
   function resize() {
@@ -489,20 +502,27 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       }
     }
 
-    // Tree / Heart rotation: left/right hand gestures + swipe velocity feel!
-    // In heart mode without directional hand input, sway gently facing the viewer so the heart never turns edge-on!
-    if (h.present && !handFist && (h.direction === 'left' || h.direction === 'right')) {
-      const targetSpin = h.direction === 'left' ? -1.35 + h.vx * 8.0 : 1.35 + h.vx * 8.0
-      spinVelocity = damp(spinVelocity, targetSpin, 5.5, dt)
+    // Tree / Heart rotation: responsive proportional left/right hand gestures + ArrowLeft/ArrowRight keys!
+    let turnDir = null
+    if (keyState.left && !keyState.right) turnDir = 'left'
+    else if (keyState.right && !keyState.left) turnDir = 'right'
+    else if (h.present && !handFist && (h.direction === 'left' || h.direction === 'right')) turnDir = h.direction
+
+    if (turnDir === 'left' || turnDir === 'right') {
+      // Proportional speed based on how far left/right the hand is (or crisp constant for arrow keys)
+      const mag = keyState.left || keyState.right
+        ? 1.55
+        : Math.max(0.95, Math.min(2.2, Math.abs(h.x - 0.5) * 4.4))
+      const targetSpin = (turnDir === 'left' ? -mag : mag) + (h.present ? h.vx * 9.0 : 0)
+      spinVelocity = damp(spinVelocity, targetSpin, 6.2, dt)
       tree.root.rotation.y += spinVelocity * dt
     } else if (heartMode) {
-      const gentleFacing = Math.sin(time * 0.7) * 0.24
-      // Wrap current angle to nearest [-PI, PI] so it turns cleanly forward
+      const gentleFacing = Math.sin(time * 0.65) * 0.22
       const cur = ((tree.root.rotation.y + Math.PI) % TAU + TAU) % TAU - Math.PI
       tree.root.rotation.y = damp(cur, gentleFacing, 3.2, dt)
       spinVelocity = 0
     } else {
-      const targetSpin = reduceMotion ? 0 : h.present && !handFist ? h.vx * 9.0 : floating > 0.1 ? 0.16 : 0.115
+      const targetSpin = reduceMotion ? 0 : h.present && !handFist ? h.vx * 10.0 : floating > 0.1 ? 0.16 : 0.115
       spinVelocity = damp(spinVelocity, targetSpin, 5.5, dt)
       tree.root.rotation.y += spinVelocity * dt
     }
@@ -531,14 +551,13 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       camera,
     })
 
-    const heartPrimary = new THREE.Color('#ff79ad')
-    const heartRibbon = new THREE.Color('#ffe0eb')
+    // Ground aurora glow & ripple rings stay 100% synced to active palette colors in BOTH tree & heart mode!
     ground.update(
       dt,
       time,
-      targetPrimary.clone().lerp(heartPrimary, heart * 0.85),
-      targetRibbon.clone().lerp(heartRibbon, heart * 0.85),
-      audioSmooth.bass + heart * 0.15,
+      targetPrimary,
+      targetRibbon,
+      audioSmooth.bass + heart * 0.16,
     )
 
     snow.mat.uniforms.uTime.value = time
@@ -547,23 +566,23 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
 
     fireworks.update(dt, pixels)
 
-    const nextStatus = heartMode
-      ? 'heart'
-      : handPinch
-        ? 'pinch'
-        : burstActive
-          ? 'burst'
-          : h.present
-            ? h.direction === 'left'
-              ? 'left'
-              : h.direction === 'right'
-                ? 'right'
-                : h.gesture === 'fist'
+    const nextStatus = turnDir === 'left'
+      ? 'left'
+      : turnDir === 'right'
+        ? 'right'
+        : heartMode
+          ? 'heart'
+          : handPinch
+            ? 'pinch'
+            : burstActive
+              ? 'burst'
+              : h.present
+                ? h.gesture === 'fist'
                   ? 'fist'
                   : 'hand'
-            : mode === 'float'
-              ? 'float'
-              : 'idle'
+                : mode === 'float'
+                  ? 'float'
+                  : 'idle'
     if (nextStatus !== status) {
       status = nextStatus
       onStatus?.(nextStatus)
@@ -595,6 +614,8 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerUp)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
       surface.removeEventListener('dblclick', onDoubleClick)
       tree.dispose()
       sky.dispose()
