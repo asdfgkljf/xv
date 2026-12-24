@@ -314,7 +314,7 @@ function GuideDialog({ onClose }) {
           <Sparkles size={19} />
           <div>
             <strong>星光绽放与星焰</strong>
-            <p>长按画面任意处可让整棵树化作漫天星光散开；双击画面可绽放一朵极光星焰。</p>
+            <p>单击画面可切换星光绽放 / 汇聚（拖动旋转不会误触）；双击画面可绽放一朵极光星焰。</p>
           </div>
         </div>
         <div className="guide-row">
@@ -323,7 +323,7 @@ function GuideDialog({ onClose }) {
             <strong>摄像头手势互动</strong>
             <p>
               点击底部「手势」开启摄像头：<br />
-              • <strong>向左 / 向右移动手掌</strong>（或键盘 ← / →）：控制圣诞树 / 爱心向左 / 向右旋转；<br />
+              • <strong>食指指向左边 / 右边</strong>（或键盘 ← / →）：控制圣诞树 / 爱心向左 / 向右旋转；<br />
               • <strong>手掌往下拉</strong>：圣诞树化作一颗<strong>跳动的 3D 爱心</strong>；<br />
               • <strong>手掌上抬或握拳</strong>：变回璀璨圣诞树；<br />
               • <strong>张开手掌</strong>：星光绽放；<strong>捏合</strong>：绽放星焰。<br />
@@ -573,7 +573,7 @@ function App() {
             <i>·</i>
             <span>滚轮缩放</span>
             <i>·</i>
-            <span>长按绽放</span>
+            <span>单击绽放</span>
             <i>·</i>
             <span>双击星焰</span>
           </div>

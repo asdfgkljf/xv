@@ -298,7 +298,9 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
   const targetRibbon = new THREE.Color(settings.ribbon)
 
   const audioSmooth = { level: 0, bass: 0, mid: 0, treble: 0 }
-  const mouse = { down: false, dragStart: { x: 0, y: 0 }, moved: false }
+  const mouse = { down: false, downAt: 0, dragStart: { x: 0, y: 0 }, moved: false }
+  let clickBurst = false
+  let pendingClickTimer = null
   const surface = renderer.domElement
   const raycaster = new THREE.Raycaster()
 
@@ -345,6 +347,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
   const onPointerDown = (e) => {
     if (e.button !== 0) return
     mouse.down = true
+    mouse.downAt = performance.now()
     mouse.moved = false
     mouse.dragStart = { x: e.clientX, y: e.clientY }
   }
@@ -352,13 +355,23 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     if (!mouse.down) return
     const dx = e.clientX - mouse.dragStart.x
     const dy = e.clientY - mouse.dragStart.y
-    if (Math.hypot(dx, dy) > 8) mouse.moved = true
+    if (Math.hypot(dx, dy) > 6) mouse.moved = true
   }
-  const onPointerUp = () => {
+  const onPointerUp = (e) => {
+    if (!mouse.down) return
+    const wasCleanClick = !mouse.moved && performance.now() - mouse.downAt < 380 && e.target === surface
     mouse.down = false
     mouse.moved = false
+    if (wasCleanClick) {
+      // Wait briefly so double-click launches fireworks without toggling burst
+      clearTimeout(pendingClickTimer)
+      pendingClickTimer = setTimeout(() => {
+        if (!disposed) clickBurst = !clickBurst
+      }, 210)
+    }
   }
   const onDoubleClick = (e) => {
+    clearTimeout(pendingClickTimer)
     const rect = surface.getBoundingClientRect()
     const x = ((e.clientX - rect.left) / rect.width) * 2 - 1
     const y = 1 - ((e.clientY - rect.top) / rect.height) * 2
@@ -466,15 +479,18 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     const handOpen = h.present && h.gesture === 'open'
     const handPinch = h.present && h.gesture === 'pinch'
     const handFist = h.present && h.gesture === 'fist'
-    const pointerHold = mouse.down && !mouse.moved
 
     // Consume one-shot vertical pull events (pull down -> beating heart, pull up / fist -> tree)
     if (h.present && h.pullEvent === 'down') {
       h.pullEvent = null
+      clickBurst = false
       setHeart(true)
     } else if (h.present && (h.pullEvent === 'up' || (handFist && heartMode))) {
       h.pullEvent = null
+      clickBurst = false
       setHeart(false)
+    } else if (handFist && clickBurst) {
+      clickBurst = false
     }
 
     if (handPinch && now - lastPinchBurst > 650) {
@@ -483,7 +499,8 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       ground.triggerRipple()
     }
 
-    const burstActive = handOpen || pointerHold
+    // Burst triggers ONLY on explicit click toggle or open-palm gesture — NEVER when dragging/rotating!
+    const burstActive = handOpen || clickBurst
     spread = damp(spread, burstActive ? 1 : 0, burstActive ? 6.2 : 5.0, dt)
     if (burstActive && spread > 0.998) spread = 1
     if (!burstActive && spread < 0.001) spread = 0
@@ -509,12 +526,10 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     else if (h.present && !handFist && (h.direction === 'left' || h.direction === 'right')) turnDir = h.direction
 
     if (turnDir === 'left' || turnDir === 'right') {
-      // Proportional speed based on how far left/right the hand is (or crisp constant for arrow keys)
-      const mag = keyState.left || keyState.right
-        ? 1.55
-        : Math.max(0.95, Math.min(2.2, Math.abs(h.x - 0.5) * 4.4))
-      const targetSpin = (turnDir === 'left' ? -mag : mag) + (h.present ? h.vx * 9.0 : 0)
-      spinVelocity = damp(spinVelocity, targetSpin, 6.2, dt)
+      // Smooth clear spin when index finger points left/right or arrow keys held
+      const mag = 1.6
+      const targetSpin = turnDir === 'left' ? -mag : mag
+      spinVelocity = damp(spinVelocity, targetSpin, 6.8, dt)
       tree.root.rotation.y += spinVelocity * dt
     } else if (heartMode) {
       const gentleFacing = Math.sin(time * 0.65) * 0.22
@@ -522,7 +537,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
       tree.root.rotation.y = damp(cur, gentleFacing, 3.2, dt)
       spinVelocity = 0
     } else {
-      const targetSpin = reduceMotion ? 0 : h.present && !handFist ? h.vx * 10.0 : floating > 0.1 ? 0.16 : 0.115
+      const targetSpin = reduceMotion ? 0 : floating > 0.1 ? 0.16 : 0.115
       spinVelocity = damp(spinVelocity, targetSpin, 5.5, dt)
       tree.root.rotation.y += spinVelocity * dt
     }
@@ -607,6 +622,7 @@ export function createWorld(container, { lite, settings, handRef, audioRef, onSt
     replayIntro,
     dispose() {
       disposed = true
+      clearTimeout(pendingClickTimer)
       cancelAnimationFrame(rafId)
       ro.disconnect()
       controls.dispose()

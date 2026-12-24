@@ -117,7 +117,14 @@ export function createHandTracker() {
       }
     }
 
-    // Use palm center X for super steady left/right turning & index tip fallback
+    // Detect index finger pointing direction in mirrored selfie coordinates
+    // In raw unmirrored webcam coords: screen-left = raw +X (marks[8].x > marks[5].x)
+    const idxDxRaw = (marks[5].x - marks[8].x) * aspect // < 0 = pointing LEFT, > 0 = pointing RIGHT
+    const idxDyRaw = marks[8].y - marks[5].y
+    const idxLen = Math.hypot(idxDxRaw, idxDyRaw)
+    const indexExtended = dist(8, 0) > dist(6, 0) * 1.09 && idxLen > Math.max(0.03, palmSize * 0.42)
+    const horizontalRatio = Math.abs(idxDxRaw) / Math.max(0.001, idxLen)
+
     const rawX = Math.min(1, Math.max(0, 1 - (marks[0].x * 0.35 + marks[9].x * 0.35 + marks[8].x * 0.3)))
     const rawY = Math.min(1, Math.max(0, marks[8].y))
     const rawPalmY = Math.min(1, Math.max(0, (marks[0].y + marks[9].y) * 0.5))
@@ -128,9 +135,20 @@ export function createHandTracker() {
     smoothPalmY = smoothPalmY === null ? rawPalmY : smoothPalmY + (rawPalmY - smoothPalmY) * 0.42
 
     const vx = current.present ? Math.max(-0.25, Math.min(0.25, nextX - current.x)) : 0
+
+    // Direction comes from WHERE the index finger points (not just hand position!)
+    // Use hysteresis so holding a sideways point never flickers
+    const prevDir = current.direction
+    const enterRatio = 0.44
+    const exitRatio = 0.30
+    const isPointingGesture = gesture === 'hover' && indexExtended
     let direction = 'center'
-    if (nextX < 0.42 || vx < -0.012) direction = 'left'
-    else if (nextX > 0.58 || vx > 0.012) direction = 'right'
+    if (isPointingGesture) {
+      const thresh = prevDir === 'left' || prevDir === 'right' ? exitRatio : enterRatio
+      if (horizontalRatio > thresh) {
+        direction = idxDxRaw < 0 ? 'left' : 'right'
+      }
+    }
 
     // Track recent vertical history for effortless pull-down / lift-up detection
     history.push({ t: now, y: smoothPalmY })

@@ -88,9 +88,9 @@ function withTimeout(promise, ms, code = 'timeout') {
 
 const GESTURE_LABELS = {
   idle: '将手掌置于镜头前',
-  hover: '手掌移向左右可旋转 · 下拉变爱心',
-  left: '← 向左旋转',
-  right: '→ 向右旋转',
+  hover: '食指指左/指右可旋转 · 下拉变爱心',
+  left: '← 食指指左 · 向左旋转',
+  right: '→ 食指指右 · 向右旋转',
   down: '↓ 往下拉 · 跳动爱心',
   up: '↑ 上抬 · 变回圣诞树',
   open: '张掌 · 星光绽放',
@@ -185,7 +185,8 @@ export function HandController({ handRef, onStatus }) {
         canvas.height = h
       }
       const worldMarks = results.multiHandWorldLandmarks?.[0]
-      publish(tracker(marks, w / Math.max(1, h), performance.now(), worldMarks))
+      const tracked = tracker(marks, w / Math.max(1, h), performance.now(), worldMarks)
+      publish(tracked)
       ctx.clearRect(0, 0, w, h)
       if (!marks) return
       ctx.strokeStyle = '#71f0c4'
@@ -196,6 +197,17 @@ export function HandController({ handRef, onStatus }) {
         ctx.lineTo(marks[b].x * w, marks[b].y * h)
       }
       ctx.stroke()
+      // Highlight index finger clearly when pointing left / right
+      if (tracked.direction === 'left' || tracked.direction === 'right') {
+        ctx.strokeStyle = '#ffe5ab'
+        ctx.lineWidth = 4
+        ctx.beginPath()
+        ctx.moveTo(marks[5].x * w, marks[5].y * h)
+        ctx.lineTo(marks[6].x * w, marks[6].y * h)
+        ctx.lineTo(marks[7].x * w, marks[7].y * h)
+        ctx.lineTo(marks[8].x * w, marks[8].y * h)
+        ctx.stroke()
+      }
       ctx.fillStyle = '#ffe5ab'
       for (const p of marks) {
         ctx.beginPath()
