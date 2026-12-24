@@ -113,13 +113,13 @@ export function Intro({ onUnlock, onReveal, onFinish }) {
         <div className="intro-emblem" aria-hidden="true">
           <Snowflake size={30} strokeWidth={1.1} />
         </div>
-        <p className="intro-to">FOR MISS XU</p>
+        <p className="intro-to">FOR XJY</p>
         <h1 className="intro-title" lang="en">
           Merry <em>Christmas</em>
         </h1>
         <p className="intro-wish">
           星落冬夜，极光倾洒。<br />
-          愿徐小姐岁岁平安，眼中常有光。
+          愿XJY岁岁平安，天天开心。
         </p>
         <div className="intro-divider" aria-hidden="true">
           <span />

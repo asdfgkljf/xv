@@ -507,7 +507,7 @@ function App() {
             <h1 className="blessing-title" lang="en">
               Merry <em>Christmas</em>
             </h1>
-            <p className="blessing-to">致 徐小姐</p>
+            <p className="blessing-to">致 XJY</p>
             <svg className="flourish" viewBox="0 0 180 14" aria-hidden="true">
               <path d="M2 8 Q 48 1, 90 7 T 178 6" fill="none" stroke="url(#flourishGrad)" strokeWidth="1.2" strokeLinecap="round" />
               <defs>
@@ -520,7 +520,7 @@ function App() {
             </svg>
             <p className="blessing-copy">
               星落冬夜，极光倾洒。<br />
-              愿徐小姐岁岁平安，眼中常有光，<br />
+              愿XJY岁岁平安，天天开心，<br />
               所遇皆温柔，所求皆如愿。
             </p>
           </header>
